@@ -1,0 +1,8 @@
+holder_secret.ctx
+*.key
+*secret*
+enc_data.bin
+enc_result.bin
+__pycache__/
+.vscode/
+*.pdf
