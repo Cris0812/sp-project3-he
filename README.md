@@ -32,17 +32,7 @@ A company (Data Holder) outsources salary statistics to an external cloud provid
 `data/employee_attrition_hr_2026.csv` — 5000 rows, 29 columns, no missing values (same dataset used in Phase 2).
 Column used: `monthly_income` (integer, 1500–21609).
 
-## 4. Schemes and responsibilities
-
-| Scheme | Library | Member | Status |
-|--------|---------|--------|--------|
-| CKKS | TenSEAL | Cristiana | TODO |
-| BFV  | TenSEAL | Pedro     | TODO |
-| BGV  | Pyfhel  | Tiago     | TODO |
-
-*(Update the status column as work progresses; assignments can be adjusted by the group.)*
-
-## 5. Repository structure
+## 4. Repository structure
 
 ```
 .
@@ -57,7 +47,7 @@ Column used: `monthly_income` (integer, 1500–21609).
 └── report/               # final report (PDF is not tracked by git)
 ```
 
-## 6. Requirements
+## 5. Requirements
 
 - Python 3.10+ (TenSEAL also works on 3.8+)
 - `tenseal`, `pandas`, `numpy`, `matplotlib`
@@ -72,7 +62,7 @@ pip install Pyfhel                 # only for BGV
 
 On Windows, WSL or Docker is recommended.
 
-## 7. How to run
+## 6. How to run
 
 Each scheme folder is self-contained. Example (to be completed per scheme):
 
@@ -87,22 +77,22 @@ The demo performs the full flow:
 2. **Analyzer:** load only `public.ctx` and `enc_data.bin`, compute on ciphertexts → `enc_result.bin`
 3. **Holder:** decrypt `enc_result.bin` and compare with plaintext results
 
-## 8. Benchmark
+## 7. Benchmark
 
 Metrics per scheme: key generation time, encryption time, analysis time, decryption time, ciphertext/context sizes, and accuracy (absolute/relative error vs. plaintext).
 Methodology: several dataset sizes, 10 repetitions each, mean / standard deviation / median, results saved as CSV in `benchmark/`.
 
-## 9. Security notes
+## 8. Security notes
 
 - The secret key (`holder_secret.ctx`) must **never** be committed or shared with the Analyzer. It is excluded in `.gitignore`.
 - Ciphertext files (`enc_*.bin`) are generated artifacts and are not tracked.
 - Only `public.ctx` (no secret key) is given to the Analyzer.
 
-## 10. Team workflow
+## 9. Team workflow
 
 - `git pull` before starting work; small commits with clear messages; `git push` when done.
 - Each member works in their own scheme folder to avoid merge conflicts.
 
-## 11. Use of AI
+## 10. Use of AI
 
 AI assistance (Claude) was used for planning and code review. All code was run, tested and understood by the team. Details are in the report.
