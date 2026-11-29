@@ -1,98 +1,221 @@
-# SP 2026/2027 — Phase 3: Privacy Through Homomorphic Encryption
+# SP 2026/2027 — Fase 3: Privacidade com Encriptação Homomórfica
 
-Segurança e Privacidade (Security and Privacy) 2026/2027 — Phase 3 project.
+Projeto da Fase 3 de Segurança e Privacidade 2026/2027.
 
-**Group**
-- Cristiana Mortágua — 2023212004
-- Pedro Oliveira — 2026199250
-- Tiago Vital — 2026183671
+**Grupo**
+- Três estudantes do grupo do projeto
 
-**Deadline:** 13 December 2026 (final report + defense with live demo)
+**Prazo:** 13 de dezembro de 2026 (relatório final + defesa com demonstração ao vivo)
 
 ---
 
-## 1. Overview
+## 1. Visão geral
 
-This project demonstrates computation on encrypted data using Fully Homomorphic Encryption (FHE), with two roles:
+O projeto mostra como calcular sobre dados **cifrados** usando Encriptação Totalmente Homomórfica (FHE). Existem dois papéis:
 
-- **Data Holder** — owns the data, generates the keys, encrypts and decrypts. It is the only party with the secret key.
-- **Data Analyzer** — receives only the ciphertexts and the public context, computes on the encrypted data and returns an encrypted result. It never sees plaintext.
+- **Data Holder** (detentor dos dados) — tem os dados, gera as chaves, cifra os dados e decifra o resultado final. É o **único** que possui a chave secreta.
+- **Data Analyzer** (analisador) — recebe apenas os dados cifrados e o material *público*, faz os cálculos sobre os dados cifrados e devolve um resultado cifrado. Nunca vê dados em claro e não consegue decifrar nada.
 
-Each group member implements the same scenario with a different FHE scheme, and the schemes are compared in terms of efficiency (time, size, accuracy).
+Cada elemento do grupo implementa o mesmo cenário com um **esquema FHE diferente**, e os três esquemas são depois comparados em termos de eficiência (tempo, tamanho e precisão).
 
-## 2. Scenario
+## 2. Cenário
 
-A company (Data Holder) outsources salary statistics to an external cloud provider (Data Analyzer) without revealing individual salaries. The Analyzer computes, over encrypted values:
+Uma empresa (Data Holder) subcontrata estatísticas salariais a um fornecedor cloud externo (Data Analyzer) sem revelar os salários individuais. Sobre a coluna cifrada `monthly_income`, o Analyzer calcula:
 
-- sum and mean of `monthly_income`
-- sum of squares (used by the Holder to obtain the variance)
+- a **soma** de todos os salários (adições)
+- a **soma dos quadrados** (uma multiplicação seguida de adições)
+
+O Holder decifra os dois resultados e obtém as estatísticas finais em claro:
+
+- média = soma / n
+- variância = (soma dos quadrados / n) − média²
+
+(No CKKS, o Analyzer multiplica ainda pela constante 1/n e devolve diretamente E[x] e E[x²].)
 
 ## 3. Dataset
 
-`data/employee_attrition_hr_2026.csv` — 5000 rows, 29 columns, no missing values (same dataset used in Phase 2).
-Column used: `monthly_income` (integer, 1500–21609).
+`data/employee_attrition_hr_2026.csv` — 5000 linhas, 29 colunas, sem valores em falta (o mesmo dataset da Fase 2).
+Coluna usada: `monthly_income` (inteiro, 1500–21609).
+Valores de referência em claro: soma = 34 953 599 · média = 6990,7198 · variância = 7 298 800,097.
 
-## 4. Repository structure
+## 4. Esquemas
+
+| | CKKS | BFV | BGV |
+|---|---|---|---|
+| Biblioteca | TenSEAL | TenSEAL | Pyfhel (backend SEAL) |
+| Tipo de dados | números reais aproximados | inteiros exatos (mod t) | inteiros exatos (mod t) |
+| Resultado | pequeno erro de aproximação | exato | exato |
+| Divisão por n | pelo Analyzer (× 1/n) | pelo Holder após decifrar | pelo Holder após decifrar |
+| Variância | pelo Holder (E[x²] − média²) | pelo Holder | pelo Holder |
+| Parâmetros principais | N = 16384, escala 2⁴⁰, 2 níveis | N = 16384, t ≈ 2⁴⁰ (primo) | N = 2¹⁴, t ≈ 2⁴⁰ |
+
+---
+
+## 5. Estrutura do repositório
 
 ```
 .
 ├── README.md
 ├── .gitignore
-├── data/                 # dataset
-├── common/               # shared helpers (I/O, dataset loading)
-├── ckks/                 # holder.py, analyzer.py, run_demo.py
-├── bfv/                  # holder.py, analyzer.py, run_demo.py
-├── bgv/                  # holder.py, analyzer.py, run_demo.py
-├── benchmark/            # benchmark scripts, CSV results, plots
-└── report/               # final report (PDF is not tracked by git)
+├── data/
+│   └── employee_attrition_hr_2026.csv
+├── common/
+│   ├── dataset.py          # lê a coluna do CSV
+│   └── io_utils.py         # guarda/lê listas de cifras em ficheiros binários
+├── ckks/
+│   ├── holder.py           # Data Holder (CKKS)
+│   ├── analyzer.py         # Data Analyzer (CKKS)
+│   ├── run_demo.py         # corre o fluxo completo
+│   ├── holder/             # (gerada) chave secreta  → NUNCA partilhar, NUNCA no git
+│   └── shared/             # (gerada) material público + dados cifrados → o que o Analyzer recebe
+├── bfv/                    # mesma estrutura de ckks/
+├── bgv/                    # mesma estrutura de ckks/
+├── benchmark/
+│   ├── benchmark.py        # benchmark de eficiência/precisão de um esquema
+│   ├── results_*.csv       # (gerados) resultados do benchmark
+│   └── work/               # (gerada) ficheiros temporários do benchmark
+└── resultados.txt          # resultados das demos de cada esquema (notas nossas)
 ```
 
-## 5. Requirements
+As pastas `holder/`, `shared/` e `benchmark/work/` são criadas automaticamente quando os scripts correm e estão excluídas pelo `.gitignore`.
 
-- Python 3.10+ (TenSEAL also works on 3.8+)
+---
+
+## 6. O que faz cada ficheiro
+
+### `common/dataset.py`
+- **Objetivo:** ser o único sítio que sabe onde está o dataset e como o ler.
+- **O que faz:** `load_column(csv_path=<data/...csv>, column="monthly_income")` lê o CSV com o pandas e devolve a coluna como lista de inteiros Python. O caminho é calculado a partir da localização do ficheiro, por isso funciona a partir de qualquer pasta.
+- **Cria:** nada.
+- **Usado por:** todos os `run_demo.py` e o `benchmark.py`.
+
+### `common/io_utils.py`
+- **Objetivo:** o Holder e o Analyzer trocam dados através de **ficheiros** e não de variáveis, para provar que são partes separadas.
+- **O que faz:** `write_blobs(path, blobs)` escreve uma lista de sequências de bytes (cifras serializadas) num único ficheiro binário; `read_blobs(path)` lê-as de volta.
+- **Cria:** os ficheiros `.bin` (`enc_data.bin`, `enc_result.bin`) quando é chamado pelos outros scripts.
+
+### `<esquema>/holder.py` — o Data Holder
+- **Objetivo:** tudo o que precisa da chave secreta.
+- **Funções:**
+  - `make_context()` — escolhe os parâmetros de encriptação e gera as chaves (pública, de relinearização/Galois/rotação e secreta).
+  - `save_keys(...)` — guarda a **chave secreta** em `holder/` e o **material público** (contexto e chaves pública/relin/rotate) em `shared/`.
+  - `encrypt(values, ficheiro, ...)` — divide os salários em blocos (até 8192 valores por cifra), cifra cada bloco e escreve `shared/enc_data.bin`.
+  - `load_secret(...)` — carrega o contexto juntamente com a chave secreta (necessário para decifrar).
+  - `decrypt(...)` — decifra o ficheiro de resultados e imprime `n`, a média e a variância (e também a soma no BFV/BGV).
+- **Cria:** `holder/` (chave secreta) e `shared/` (material público e `enc_data.bin`).
+- **Nunca deve:** sair da máquina do Holder com a chave secreta.
+
+### `<esquema>/analyzer.py` — o Data Analyzer
+- **Objetivo:** calcular sobre os dados cifrados **sem** a chave secreta.
+- **Função:** `analyze(in_file, out_file, ...)` carrega **apenas** o material público de `shared/`, lê `enc_data.bin` e calcula sobre as cifras:
+  - a soma de todos os valores (rotações + adições)
+  - a soma dos quadrados (multiplicação cifra × cifra, depois rotações + adições)
+  - e escreve os resultados cifrados em `shared/enc_result.bin`.
+- **Cria:** `shared/enc_result.bin`.
+- **Ponto-chave:** consegue somar e multiplicar, mas não consegue ler nem decifrar os valores.
+
+### `<esquema>/run_demo.py` — a demonstração completa
+- **Objetivo:** corre o fluxo completo com um só comando; é isto que mostramos na demo ao vivo.
+- **Passos:** (1) o Holder gera as chaves → (2) o Holder cifra → (3) o Analyzer calcula → (4) o Holder decifra e imprime os resultados. Cada passo imprime o seu tempo.
+- **Cria:** `holder/holder_secret.ctx` (no BGV, `secret.key`) e, em `shared/`, `public.ctx` (no BGV: `context.ctx`, `public.key`, `relin.key`, `rotate.key`), `enc_data.bin` e `enc_result.bin`.
+
+### `benchmark/benchmark.py`
+- **Objetivo:** medir e comparar a eficiência de um esquema.
+- **Utilização:** `python benchmark.py ckks` (ou `bfv` / `bgv`); o segundo argumento, opcional, é o número de repetições (por defeito, 10).
+- **O que faz:** para 100, 1000 e 5000 linhas repete o fluxo completo Holder → Analyzer → Holder e mede os tempos de geração de chaves, cifra, análise e decifra; os tamanhos da cifra, do resultado, do material público e da chave secreta; e o erro face à média e variância em claro calculadas com o pandas.
+- **Cria:** `results_<esquema>_raw.csv` (todas as repetições) e `results_<esquema>_summary.csv` (média, desvio padrão e mediana por tamanho). Os ficheiros temporários vão para `benchmark/work/` e são apagados no fim.
+- **Nota:** os erros do BFV/BGV, da ordem de 10⁻¹⁰, devem-se apenas a os valores decifrados serem impressos com 2 casas decimais; estes esquemas são exatos.
+
+---
+
+## 7. Requisitos
+
+- Python 3.10+
 - `tenseal`, `pandas`, `numpy`, `matplotlib`
-- `Pyfhel` (BGV only; compiled from source, needs a C++17 compiler and CMake)
+- `Pyfhel` (só para o BGV; é compilado a partir do código-fonte e precisa de um compilador C++17 e do CMake)
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m venv .venv
+.venv\Scripts\activate             # Windows PowerShell (Linux/WSL: source .venv/bin/activate)
 pip install tenseal pandas numpy matplotlib
-pip install Pyfhel                 # only for BGV
+pip install Pyfhel                 # só para o BGV (demora vários minutos)
 ```
 
-On Windows, WSL or Docker is recommended.
+Notas:
+- No Windows usa `python` e não `python3`, com o ambiente virtual ativo.
+- O `pip install Pyfhel` pode falhar no Windows se o caminho de compilação for longo ou tiver acentos; compilar com uma pasta temporária curta (`$env:TEMP="C:\t"; $env:TMP="C:\t"`) ou usar o WSL/Linux resolve.
 
-## 6. How to run
+## 8. Como correr
 
-Each scheme folder is self-contained. Example (to be completed per scheme):
+Corre cada esquema a partir da **sua própria pasta**, com o `PYTHONPATH` a apontar para a raiz do repositório (para que o `common/` possa ser importado).
 
+**Windows PowerShell**
+```powershell
+cd ckks                      # ou bfv / bgv
+$env:PYTHONPATH=".."
+python run_demo.py
+```
+**Linux / WSL**
 ```bash
 cd ckks
-PYTHONPATH=.. python3 run_demo.py
+PYTHONPATH=.. python run_demo.py
 ```
 
-The demo performs the full flow:
+Resultado esperado (`monthly_income`, 5000 linhas):
 
-1. **Holder:** generate context/keys, encrypt the data → `enc_data.bin`, `public.ctx`
-2. **Analyzer:** load only `public.ctx` and `enc_data.bin`, compute on ciphertexts → `enc_result.bin`
-3. **Holder:** decrypt `enc_result.bin` and compare with plaintext results
+| Esquema | Média | Variância | Nota |
+|---|---|---|---|
+| em claro (pandas) | 6990,7198 | 7298800,10 | referência |
+| CKKS | ≈ 6990,73 | ≈ 7298919,6 | aproximado (erro relativo ≈ 1,6×10⁻⁵) |
+| BFV | 6990,72 | 7298800,10 | exato (soma = 34953599) |
+| BGV | 6990,72 | 7298800,10 | exato (soma = 34953599) |
 
-## 7. Benchmark
+Benchmark:
+```powershell
+cd benchmark
+python benchmark.py ckks     # ou bfv / bgv
+```
 
-Metrics per scheme: key generation time, encryption time, analysis time, decryption time, ciphertext/context sizes, and accuracy (absolute/relative error vs. plaintext).
-Methodology: several dataset sizes, 10 repetitions each, mean / standard deviation / median, results saved as CSV in `benchmark/`.
+### Resultados da demo (máquina de desenvolvimento, uma execução)
 
-## 8. Security notes
+| Esquema | geração de chaves | cifra | análise | decifra |
+|--------|--------|---------|---------|---------|
+| CKKS | – | 0,03 s | 1,5 s | 0,91 s |
+| BFV  | – | 0,03 s | 6,83 s | 4,09 s |
+| BGV  | 4,66 s | 0,03 s | 5,43 s | 1,89 s |
 
-- The secret key (`holder_secret.ctx`) must **never** be committed or shared with the Analyzer. It is excluded in `.gitignore`.
-- Ciphertext files (`enc_*.bin`) are generated artifacts and are not tracked.
-- Only `public.ctx` (no secret key) is given to the Analyzer.
+Os resultados completos do benchmark (10 repetições, média / desvio padrão / mediana) serão acrescentados a partir de `benchmark/results_*_summary.csv`.
 
-## 9. Team workflow
+## 9. Escolha de parâmetros e armadilhas (importante para o relatório)
 
-- `git pull` before starting work; small commits with clear messages; `git push` when done.
-- Each member works in their own scheme folder to avoid merge conflicts.
+- **O BFV e o BGV são exatos mas trabalham módulo `t`.** Se um resultado for maior do que `t`, dá a volta sem avisar. A soma dos quadrados dos salários chega a ≈ 2,8×10¹¹, por isso `t` tem de ser maior do que isso: usamos um primo de **40 bits** (valores menores deram resultados errados).
+- **Batching:** uma cifra guarda até N/2 = 8192 valores; os dados são divididos em blocos. Somar os slots exige chaves de rotação (Galois); no Pyfhel, o `cumul_add` precisa que `n_elements` seja uma potência de 2.
+- **BGV (Pyfhel):** usar `encryptBGV` / `decryptBGV`; o `encryptInt` pertence ao BFV.
+- **O CKKS é aproximado** e cada multiplicação consome um "nível": o módulo de coeficientes `[60, 40, 40, 60]` dá níveis suficientes para x·x seguido de × 1/n. Os salários são divididos por 1000 antes de cifrar para reduzir o erro.
+- **A variância é concluída pelo Holder** (E[x²] − média²) depois de decifrar, por isso o Analyzer nunca precisa de mais profundidade multiplicativa.
+- **O material público é grande:** as chaves de Galois/relinearização que o Analyzer recebe ocupam ≈ 76 MB (CKKS) e ≈ 446 MB (BFV/BGV), muito mais do que as próprias cifras.
 
-## 10. Use of AI
+## 10. Notas de segurança
 
-AI assistance (Claude) was used for planning and code review. All code was run, tested and understood by the team. Details are in the report.
+- A chave secreta (pasta `holder/`) **nunca** deve ser enviada para o git nem partilhada com o Analyzer. Está excluída no `.gitignore`.
+- O código do Analyzer só carrega ficheiros de `shared/` e nunca toca em `holder/`.
+- Os ficheiros cifrados (`*.bin`) são artefactos gerados e não são versionados.
+- Assumimos um Analyzer *honest-but-curious* (honesto mas curioso): segue o protocolo mas gostaria de descobrir os dados; não consegue, porque não tem a chave secreta.
+
+## 11. Fluxo de trabalho da equipa
+
+- Fazer `git pull` antes de começar a trabalhar; commits pequenos e com mensagens claras; `git push` quando terminar.
+- Cada elemento trabalha na pasta do seu próprio esquema para evitar conflitos de merge.
+- Correr sempre `git status` antes de fazer commit e confirmar que `holder/`, `shared/` e `*.bin` não aparecem.
+
+## 12. Uso de IA
+
+Foi usada assistência de IA (Claude) no planeamento, na revisão de código e no apoio à escrita. Todo o código foi executado, testado e compreendido pela equipa. Os detalhes constam do relatório.
+
+## 13. Referências
+
+- Enunciado do projeto, Fase 3 (SP 2026/2027)
+- Tutorial TenSEAL: https://sefiks.com/2023/04/10/a-step-by-step-fully-homomorphic-encryption-example-with-tenseal-in-python/
+- TenSEAL: https://github.com/OpenMined/TenSEAL
+- Documentação do Pyfhel: https://pyfhel.readthedocs.io/
+- Microsoft SEAL: https://github.com/microsoft/SEAL

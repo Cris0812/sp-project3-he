@@ -1,8 +1,6 @@
-holder_secret.ctx
-*.key
-*secret*
-enc_data.bin
-enc_result.bin
+**/holder/
+**/shared/
 __pycache__/
+.venv/
 .vscode/
 *.pdf

@@ -1,0 +1,30 @@
+RESULTADPS bfv
+
+encrypt 0.03 s
+analyze 6.83 s
+n = 5000
+soma = 34953599
+media = 6990.72
+variancia = 7298800.10
+decrypt 4.09 s
+
+RESULTADOS bgv
+
+keygen 4.66 s
+encrypt 0.03 s
+analyze 5.43 s
+n = 5000
+soma = 34953599
+media = 6990.72
+variancia = 7298800.10
+decrypt 1.89 s
+
+
+RESULTADOS ckks
+
+encrypt 0.03 s
+analyze 1.5 s
+n = 5000
+media = 6990.73
+variancia = 7298919.58
+decrypt 0.91 s
