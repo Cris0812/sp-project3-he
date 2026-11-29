@@ -1,12 +1,5 @@
 # SP 2026/2027 — Fase 3: Privacidade com Encriptação Homomórfica
 
-Projeto da Fase 3 de Segurança e Privacidade 2026/2027.
-
-**Grupo**
-- Três estudantes do grupo do projeto
-
-**Prazo:** 13 de dezembro de 2026 (relatório final + defesa com demonstração ao vivo)
-
 ---
 
 ## 1. Visão geral
