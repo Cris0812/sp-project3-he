@@ -1,99 +1,317 @@
-"""
-Benchmark de um esquema FHE (Holder/Analyzer).
-Uso (a partir da pasta benchmark):  python benchmark.py ckks | bfv | bgv   [repeticoes]
-Gera results_<esquema>_raw.csv (todas as repeticoes) e results_<esquema>_summary.csv (media/desvio/mediana).
-"""
-import sys, io, re, time, csv, shutil, statistics as st
+"""Benchmark comparável dos esquemas CKKS, BFV e BGV."""
+
+import argparse
+import importlib.util
+import shutil
+import sys
+import time
 from pathlib import Path
-from contextlib import redirect_stdout
 
 ROOT = Path(__file__).resolve().parent.parent
-SCHEME = sys.argv[1].lower()
-REPS = int(sys.argv[2]) if len(sys.argv) > 2 else 10
-SIZES = [100, 1000, 5000]
+BENCHMARK_DIR = Path(__file__).resolve().parent
+DEFAULT_OUT = BENCHMARK_DIR / "new_results"
+DEFAULT_SIZES = [100, 1000, 5000, 10000, 50000]
+DEFAULT_REPETITIONS = 10
+CHUNK = 8192
 
-sys.path.insert(0, str(ROOT))              # common/
-sys.path.insert(0, str(ROOT / SCHEME))     # holder.py / analyzer.py do esquema
+sys.path.insert(0, str(ROOT))
+
 from common.dataset import load_column
-import holder, analyzer
 
-WORK = Path(__file__).resolve().parent / "work" / SCHEME      # pasta temporaria (ignorada pelo git)
-H, S = WORK / "holder", WORK / "shared"
 
-def tempo(f):
-    t = time.perf_counter(); r = f(); return r, time.perf_counter() - t
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scheme", choices=("ckks", "bfv", "bgv"))
+    parser.add_argument("repetitions", nargs="?", type=int, default=DEFAULT_REPETITIONS)
+    parser.add_argument("--sizes", nargs="+", type=int, default=DEFAULT_SIZES)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    args = parser.parse_args(argv)
+    if args.repetitions < 1:
+        parser.error("repetitions tem de ser pelo menos 1")
+    if any(size < 1 for size in args.sizes):
+        parser.error("todos os tamanhos têm de ser positivos")
+    return args
 
-def size(paths):
-    return sum(p.stat().st_size for p in paths)
 
-def one_run(vals):
-    """Uma execucao completa Holder -> Analyzer -> Holder. Devolve tempos, tamanhos e estimativas."""
-    shutil.rmtree(WORK, ignore_errors=True); H.mkdir(parents=True); S.mkdir(parents=True)
-    enc, res = S / "enc_data.bin", S / "enc_result.bin"
-    n = len(vals)
+def load_module(module_name, path):
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    if SCHEME == "bgv":
-        ctx, t_key = tempo(lambda: holder.make_context())
-        holder.save_keys(ctx, H, S)
-        _, t_enc = tempo(lambda: holder.encrypt(vals, enc, ctx))
-        _, t_an = tempo(lambda: analyzer.analyze(enc, res, S))
-        sec = holder.load_secret(H, S)
-        dec = lambda: holder.decrypt(res, sec, n)
+
+def load_scheme_modules(scheme):
+    base = ROOT / scheme
+    holder = load_module(f"{scheme}_benchmark_holder", base / "holder.py")
+    analyzer = load_module(f"{scheme}_benchmark_analyzer", base / "analyzer.py")
+    return holder, analyzer
+
+
+def measured(function):
+    start = time.perf_counter()
+    result = function()
+    return result, time.perf_counter() - start
+
+
+def total_size(paths):
+    return sum(path.stat().st_size for path in paths)
+
+
+def values_for_size(all_values, size):
+    if size <= len(all_values):
+        return all_values[:size], "real"
+    return [all_values[index % len(all_values)] for index in range(size)], "replicated"
+
+
+def exact_modulus_limit(scheme, holder):
+    if scheme == "bfv":
+        return holder.T
+    if scheme == "bgv":
+        return (1 << holder.T_BITS) - 1
+    return None
+
+
+def one_run(scheme, values, true_sum_sq, holder, analyzer, work):
+    """Executa Holder -> Analyzer -> Holder com fronteiras de tempo uniformes."""
+    holder_dir, shared_dir = work / "holder", work / "shared"
+    shutil.rmtree(work, ignore_errors=True)
+    holder_dir.mkdir(parents=True)
+    shared_dir.mkdir(parents=True)
+    encrypted_path = shared_dir / "enc_data.bin"
+    result_path = shared_dir / "enc_result.bin"
+
+    context, keygen_s = measured(holder.make_context)
+    if scheme == "bgv":
+        modulus = holder.plain_modulus(context)
+        if true_sum_sq >= modulus:
+            del context
+            raise OverflowError(
+                f"soma dos quadrados {true_sum_sq} >= t {modulus}"
+            )
+
+    if scheme == "bgv":
+        _, save_keys_s = measured(
+            lambda: holder.save_keys(context, holder_dir, shared_dir)
+        )
     else:
-        def keygen():
-            c = holder.make_context()
-            holder.save_keys(c, H / "holder_secret.ctx", S / "public.ctx")
-            return c
-        ctx, t_key = tempo(keygen)
-        _, t_enc = tempo(lambda: holder.encrypt(vals, enc, ctx))
-        _, t_an = tempo(lambda: analyzer.analyze(enc, res, S / "public.ctx"))
-        sec = holder.load_secret(H / "holder_secret.ctx")
-        dec = (lambda: holder.decrypt(res, sec)) if SCHEME == "ckks" else (lambda: holder.decrypt(res, sec, n))
+        _, save_keys_s = measured(
+            lambda: holder.save_keys(
+                context,
+                holder_dir / "holder_secret.ctx",
+                shared_dir / "public.ctx",
+            )
+        )
 
-    buf = io.StringIO()
-    with redirect_stdout(buf):                      # decrypt imprime; lemos a saida
-        _, t_dec = tempo(dec)
-    out = buf.getvalue()
-    mean = float(re.search(r"media = ([-\d.]+)", out).group(1))
-    var = float(re.search(r"variancia = ([-\d.]+)", out).group(1))
+    _, encrypt_s = measured(lambda: holder.encrypt(values, encrypted_path, context))
+    del context
 
-    pub_files = [p for p in S.iterdir() if not p.name.startswith("enc_")]
-    return dict(keygen_s=t_key, encrypt_s=t_enc, analyze_s=t_an, decrypt_s=t_dec,
-                enc_data_bytes=size([enc]), enc_result_bytes=size([res]),
-                public_material_bytes=size(pub_files), secret_key_bytes=size(list(H.iterdir())),
-                mean_est=mean, var_est=var)
+    if scheme == "bgv":
+        public_context, analyzer_load_s = measured(
+            lambda: analyzer.load_public(shared_dir)
+        )
+    else:
+        public_context, analyzer_load_s = measured(
+            lambda: analyzer.load_public(shared_dir / "public.ctx")
+        )
+    _, analyzer_compute_s = measured(
+        lambda: analyzer.analyze_with_context(
+            encrypted_path, result_path, public_context
+        )
+    )
+    del public_context
+    analyze_s = analyzer_load_s + analyzer_compute_s
 
-def main():
+    if scheme == "bgv":
+        secret_context, holder_load_secret_s = measured(
+            lambda: holder.load_secret(holder_dir, shared_dir)
+        )
+    else:
+        secret_context, holder_load_secret_s = measured(
+            lambda: holder.load_secret(holder_dir / "holder_secret.ctx")
+        )
+
+    if scheme == "ckks":
+        estimates, decrypt_s = measured(
+            lambda: holder.decrypt(result_path, secret_context)
+        )
+    else:
+        estimates, decrypt_s = measured(
+            lambda: holder.decrypt(result_path, secret_context, len(values))
+        )
+    del secret_context
+
+    public_files = [
+        path for path in shared_dir.iterdir() if not path.name.startswith("enc_")
+    ]
+    return {
+        "keygen_s": keygen_s,
+        "save_keys_s": save_keys_s,
+        "encrypt_s": encrypt_s,
+        "analyzer_load_s": analyzer_load_s,
+        "analyzer_compute_s": analyzer_compute_s,
+        "analyze_s": analyze_s,
+        "holder_load_secret_s": holder_load_secret_s,
+        "decrypt_s": decrypt_s,
+        "enc_data_bytes": encrypted_path.stat().st_size,
+        "enc_result_bytes": result_path.stat().st_size,
+        "public_material_bytes": total_size(public_files),
+        "secret_key_bytes": total_size(holder_dir.iterdir()),
+        "mean_est": estimates["mean"],
+        "var_est": estimates["variance"],
+        "sum_est": estimates.get("sum"),
+        "sum_sq_est": estimates.get("sum_sq"),
+    }
+
+
+def summary_frame(dataframe):
     import pandas as pd
-    allv = load_column()
-    raw = []
-    for n in SIZES:
-        vals = allv[:n]
-        s = pd.Series(vals)
-        true_mean, true_var = s.mean(), s.var(ddof=0)
-        for rep in range(1, REPS + 1):
-            r = one_run(vals)
-            r.update(scheme=SCHEME, n_rows=n, rep=rep, true_mean=true_mean, true_var=true_var,
-                     mean_abs_err=abs(r["mean_est"] - true_mean),
-                     var_abs_err=abs(r["var_est"] - true_var),
-                     var_rel_err=abs(r["var_est"] - true_var) / true_var)
-            raw.append(r)
-            print(f"{SCHEME} n={n} rep={rep}/{REPS}  analyze={r['analyze_s']:.2f}s  var_rel_err={r['var_rel_err']:.2e}", flush=True)
-    shutil.rmtree(WORK, ignore_errors=True)
 
-    df = pd.DataFrame(raw)
-    df.to_csv(f"results_{SCHEME}_raw.csv", index=False)
-    metrics = ["keygen_s", "encrypt_s", "analyze_s", "decrypt_s", "enc_data_bytes", "enc_result_bytes",
-               "public_material_bytes", "secret_key_bytes", "var_abs_err", "var_rel_err"]
+    metrics = [
+        "keygen_s",
+        "save_keys_s",
+        "encrypt_s",
+        "analyzer_load_s",
+        "analyzer_compute_s",
+        "analyze_s",
+        "holder_load_secret_s",
+        "decrypt_s",
+        "enc_data_bytes",
+        "enc_result_bytes",
+        "public_material_bytes",
+        "secret_key_bytes",
+        "mean_abs_err",
+        "var_abs_err",
+        "var_rel_err",
+    ]
     rows = []
-    for n, g in df.groupby("n_rows"):
-        row = {"scheme": SCHEME, "n_rows": n, "reps": len(g)}
-        for m in metrics:
-            row[m + "_mean"] = g[m].mean(); row[m + "_std"] = g[m].std(ddof=1) if len(g) > 1 else 0.0
-            row[m + "_median"] = g[m].median()
+    for (size, source), group in dataframe.groupby(["n_rows", "data_source"]):
+        row = {
+            "scheme": group["scheme"].iloc[0],
+            "n_rows": size,
+            "data_source": source,
+            "n_chunks": int(group["n_chunks"].iloc[0]),
+            "reps": len(group),
+        }
+        for metric in metrics:
+            row[f"{metric}_mean"] = group[metric].mean()
+            row[f"{metric}_std"] = (
+                group[metric].std(ddof=1) if len(group) > 1 else 0.0
+            )
+            row[f"{metric}_median"] = group[metric].median()
+        if group["scheme"].iloc[0] in ("bfv", "bgv"):
+            row["exact_sum_ok"] = bool(group["exact_sum_ok"].all())
+            row["exact_sumsq_ok"] = bool(group["exact_sumsq_ok"].all())
         rows.append(row)
-    pd.DataFrame(rows).to_csv(f"results_{SCHEME}_summary.csv", index=False)
-    print("Escrevi results_%s_raw.csv e results_%s_summary.csv" % (SCHEME, SCHEME))
+    return pd.DataFrame(rows)
+
+
+def main(argv=None):
+    import pandas as pd
+
+    args = parse_args(argv)
+    holder, analyzer = load_scheme_modules(args.scheme)
+    work = BENCHMARK_DIR / "work" / args.scheme
+    output_dir = args.out.resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    raw_rows = []
+    skipped_rows = []
+    all_values = [int(value) for value in load_column()]
+
+    try:
+        for size in args.sizes:
+            values, data_source = values_for_size(all_values, size)
+            true_sum = sum(values)
+            true_sum_sq = sum(value * value for value in values)
+            true_mean = true_sum / size
+            true_var = true_sum_sq / size - true_mean ** 2
+            modulus_limit = exact_modulus_limit(args.scheme, holder)
+            if modulus_limit is not None and true_sum_sq >= modulus_limit:
+                reason = (
+                    f"soma dos quadrados {true_sum_sq} >= "
+                    f"limite modular {modulus_limit}"
+                )
+                print(
+                    f"SKIP {args.scheme} n={size}: {reason}",
+                    flush=True,
+                )
+                skipped_rows.append(
+                    {"scheme": args.scheme, "n_rows": size, "reason": reason}
+                )
+                continue
+
+            for repetition in range(1, args.repetitions + 1):
+                try:
+                    result = one_run(
+                        args.scheme,
+                        values,
+                        true_sum_sq,
+                        holder,
+                        analyzer,
+                        work,
+                    )
+                except OverflowError as error:
+                    print(f"SKIP {args.scheme} n={size}: {error}", flush=True)
+                    skipped_rows.append(
+                        {"scheme": args.scheme, "n_rows": size, "reason": str(error)}
+                    )
+                    break
+
+                result.update(
+                    scheme=args.scheme,
+                    n_rows=size,
+                    data_source=data_source,
+                    n_chunks=(size + CHUNK - 1) // CHUNK,
+                    rep=repetition,
+                    true_sum=true_sum,
+                    true_sum_sq=true_sum_sq,
+                    true_mean=true_mean,
+                    true_var=true_var,
+                    mean_abs_err=abs(result["mean_est"] - true_mean),
+                    var_abs_err=abs(result["var_est"] - true_var),
+                    var_rel_err=abs(result["var_est"] - true_var) / true_var,
+                    exact_sum_ok=(
+                        result["sum_est"] == true_sum
+                        if args.scheme in ("bfv", "bgv")
+                        else None
+                    ),
+                    exact_sumsq_ok=(
+                        result["sum_sq_est"] == true_sum_sq
+                        if args.scheme in ("bfv", "bgv")
+                        else None
+                    ),
+                )
+                raw_rows.append(result)
+                print(
+                    f"{args.scheme} n={size} rep={repetition}/{args.repetitions} "
+                    f"analyze={result['analyze_s']:.2f}s "
+                    f"var_rel_err={result['var_rel_err']:.2e}",
+                    flush=True,
+                )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    skipped_path = output_dir / f"skipped_{args.scheme}.csv"
+    if skipped_rows:
+        pd.DataFrame(skipped_rows, columns=["scheme", "n_rows", "reason"]).to_csv(
+            skipped_path, index=False
+        )
+    else:
+        skipped_path.unlink(missing_ok=True)
+
+    if not raw_rows:
+        raise RuntimeError("nenhum tamanho pôde ser executado")
+
+    raw_path = output_dir / f"results_{args.scheme}_raw.csv"
+    summary_path = output_dir / f"results_{args.scheme}_summary.csv"
+    dataframe = pd.DataFrame(raw_rows)
+    dataframe.to_csv(raw_path, index=False)
+    summary_frame(dataframe).to_csv(summary_path, index=False)
+    if skipped_rows:
+        print(f"Escrevi {raw_path}, {summary_path} e {skipped_path}")
+    else:
+        print(f"Escrevi {raw_path} e {summary_path}")
+    return raw_path, summary_path
+
 
 if __name__ == "__main__":
     main()

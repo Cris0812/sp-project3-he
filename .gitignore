@@ -1,5 +1,6 @@
 **/holder/
 **/shared/
+benchmark/work/
 __pycache__/
 .venv/
 .vscode/

@@ -1,0 +1,8 @@
+tenseal
+pandas
+numpy
+matplotlib
+pytest
+
+# Necessário apenas para o esquema BGV; pode exigir CMake e um compilador C++17.
+Pyfhel

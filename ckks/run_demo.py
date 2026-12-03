@@ -1,19 +1,50 @@
-import sys, time
+import sys
+import time
 from pathlib import Path
-sys.path.insert(0, "..")
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
 from common.dataset import load_column
-import holder, analyzer
+
+import analyzer
+import holder
 
 BASE = Path(__file__).resolve().parent
-H = BASE / "holder"      # só o Holder: chave secreta
-S = BASE / "shared"      # o que o Analyzer recebe: contexto público + dados cifrados
-H.mkdir(exist_ok=True); S.mkdir(exist_ok=True)
+HOLDER_DIR = BASE / "holder"
+SHARED_DIR = BASE / "shared"
+HOLDER_DIR.mkdir(exist_ok=True)
+SHARED_DIR.mkdir(exist_ok=True)
 
-vals = load_column()
 
-ctx = holder.make_context()
-holder.save_keys(ctx, H / "holder_secret.ctx", S / "public.ctx")
+def measured(label, function):
+    start = time.perf_counter()
+    result = function()
+    print(label, round(time.perf_counter() - start, 2), "s")
+    return result
 
-t = time.time(); holder.encrypt(vals, S / "enc_data.bin", ctx); print("encrypt", round(time.time()-t, 2), "s")
-t = time.time(); analyzer.analyze(S / "enc_data.bin", S / "enc_result.bin", S / "public.ctx"); print("analyze", round(time.time()-t, 2), "s")
-t = time.time(); holder.decrypt(S / "enc_result.bin", holder.load_secret(H / "holder_secret.ctx")); print("decrypt", round(time.time()-t, 2), "s")
+
+values = load_column()
+context = measured("keygen", holder.make_context)
+measured(
+    "save_keys",
+    lambda: holder.save_keys(
+        context,
+        HOLDER_DIR / "holder_secret.ctx",
+        SHARED_DIR / "public.ctx",
+    ),
+)
+measured("encrypt", lambda: holder.encrypt(values, SHARED_DIR / "enc_data.bin", context))
+public_context = measured(
+    "analyzer_load", lambda: analyzer.load_public(SHARED_DIR / "public.ctx")
+)
+measured(
+    "analyzer_compute",
+    lambda: analyzer.analyze_with_context(
+        SHARED_DIR / "enc_data.bin", SHARED_DIR / "enc_result.bin", public_context
+    ),
+)
+secret_context = measured(
+    "holder_load_secret", lambda: holder.load_secret(HOLDER_DIR / "holder_secret.ctx")
+)
+measured("decrypt", lambda: holder.decrypt(SHARED_DIR / "enc_result.bin", secret_context))

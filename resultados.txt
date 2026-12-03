@@ -1,4 +1,4 @@
-RESULTADPS bfv
+RESULTADOS bfv
 
 encrypt 0.03 s
 analyze 6.83 s
