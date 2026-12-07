@@ -23,9 +23,9 @@ O ficheiro `data/employee_attrition_hr_2026.csv` contém 5000 linhas. Para essas
 | Dados | reais aproximados | inteiros exatos módulo `t` | inteiros exatos módulo `t` |
 | Resultado | aproximado | exato, sem overflow | exato, sem overflow |
 | Divisão por `n` | Analyzer, por multiplicação por `1/n` | Holder | Holder |
-| Parâmetros | `N=16384`, escala `2^40`, módulos `[60,40,40,60]` | `N=16384`, `t=1099511922689` | `N=2^14`, `t_bits=40` |
+| Parâmetros | `N=16384`, escala `2^50`, módulos `[60,50,50,60]` | `N=16384`, `t=1099511922689` | `N=2^14`, `t_bits=40` |
 
-Os parâmetros criptográficos e a matemática são os mesmos da implementação inicial.
+Os parâmetros CKKS foram escolhidos a partir da experiência de precisão; a matemática do fluxo permanece igual.
 
 ## 4. Estrutura
 
@@ -153,7 +153,7 @@ Para 5000 linhas, BFV e BGV mantêm exatamente `sum=34953599`; CKKS permanece ap
 - BFV e BGV trabalham módulo `t`. Um resultado igual ou superior a `t` perde informação por overflow; por isso o benchmark não executa tamanhos inseguros.
 - Cada cifra contém até 8192 valores nesta implementação. A soma de slots exige chaves de rotação e, no Pyfhel, `cumul_add` usa um número de elementos que é potência de dois.
 - No BGV usam-se `encryptBGV` e `decryptBGV`; `encryptInt` pertence ao BFV.
-- O CKKS é aproximado. Os salários são divididos por 1000 antes da cifra e a variância é concluída pelo Holder.
+- O CKKS é aproximado. A experiência em `benchmark/precision_experiment.csv` mostrou que `[60,50,50,60]` com escala `2^50` reduz o viés relativo da média de aproximadamente `1,43e-6` para `1,92e-9` e o da variância de `1,64e-5` para `8,54e-9`; a escala `2^60` foi rejeitada pelo TenSEAL. Os salários continuam a ser divididos por `SCALE_DIV=1000` para os valores caberem no módulo final de 60 bits, e a variância é concluída pelo Holder.
 - O material público é grande: aproximadamente 76 MB em CKKS e 446 MB em BFV/BGV.
 - **BFV e BGV usam wrappers diferentes:** BFV usa TenSEAL e BGV usa Pyfhel. Diferenças de tempo podem, portanto, incluir overhead das bibliotecas e não apenas diferenças entre os esquemas criptográficos.
 

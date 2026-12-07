@@ -5,8 +5,12 @@ import tenseal as ts
 
 from common.io_utils import read_blobs, write_blobs
 
-SLOTS = 8192
-SCALE_DIV = 1000.0
+DEFAULT_POLY_MODULUS_DEGREE = 16384
+# Primos maiores reduzem o viés de escala: ~1e-6 (40 bits) → ~1e-9 (50 bits).
+DEFAULT_COEFF_MOD_BIT_SIZES = (60, 50, 50, 60)
+DEFAULT_SCALE = 2 ** 50
+SLOTS = DEFAULT_POLY_MODULUS_DEGREE // 2
+SCALE_DIV = 1000.0  # Necessário para os valores caberem no módulo final de 60 bits.
 
 BASE = Path(__file__).resolve().parent
 DEFAULT_HOLDER_DIR = BASE / "holder"
@@ -16,16 +20,22 @@ DEFAULT_PUBLIC_PATH = DEFAULT_SHARED_DIR / "public.ctx"
 DEFAULT_METADATA_PATH = DEFAULT_HOLDER_DIR / "metadata.json"
 
 _metadata_paths = {}
+_poly_modulus_degrees = {}
 
 
-def make_context():
+def make_context(
+    poly_modulus_degree=DEFAULT_POLY_MODULUS_DEGREE,
+    coeff_mod_bit_sizes=DEFAULT_COEFF_MOD_BIT_SIZES,
+    scale=DEFAULT_SCALE,
+):
     ctx = ts.context(
         ts.SCHEME_TYPE.CKKS,
-        poly_modulus_degree=16384,
-        coeff_mod_bit_sizes=[60, 40, 40, 60],
+        poly_modulus_degree=poly_modulus_degree,
+        coeff_mod_bit_sizes=list(coeff_mod_bit_sizes),
     )
-    ctx.global_scale = 2 ** 40
+    ctx.global_scale = scale
     ctx.generate_galois_keys()  # necessário para sum()
+    _poly_modulus_degrees[id(ctx)] = poly_modulus_degree
     return ctx
 
 
@@ -91,7 +101,7 @@ def _save_n(metadata_path, encrypted_filename, n):
     metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
 
 
-def encrypt(values, filename, ctx=None):
+def encrypt(values, filename, ctx=None, poly_modulus_degree=None):
     if ctx is None:
         if not DEFAULT_SECRET_PATH.exists() or not DEFAULT_PUBLIC_PATH.exists():
             ctx = make_context()
@@ -99,14 +109,19 @@ def encrypt(values, filename, ctx=None):
         else:
             ctx = load_secret()
 
+    if poly_modulus_degree is None:
+        poly_modulus_degree = _poly_modulus_degrees.get(
+            id(ctx), DEFAULT_POLY_MODULUS_DEGREE
+        )
+    slots = poly_modulus_degree // 2
     vals = [value / SCALE_DIV for value in values]
-    chunks = [vals[i:i + SLOTS] for i in range(0, len(vals), SLOTS)]
+    chunks = [vals[i:i + slots] for i in range(0, len(vals), slots)]
     write_blobs(filename, [ts.ckks_vector(ctx, chunk).serialize() for chunk in chunks])
 
     _save_n(_metadata_path(ctx), filename, len(values))
 
 
-def decrypt(filename, ctx=None, n=None):
+def decrypt(filename, ctx=None, n=None, analyzer_divides_by_n=True):
     if ctx is None:
         ctx = load_secret()
     if n is None:
@@ -115,6 +130,10 @@ def decrypt(filename, ctx=None, n=None):
     mean_scaled, mean_sq_scaled, _ = [
         ts.ckks_vector_from(ctx, blob).decrypt()[0] for blob in read_blobs(filename)
     ]
+    if not analyzer_divides_by_n:
+        mean_scaled /= n
+        mean_sq_scaled /= n
+
     mean = mean_scaled * SCALE_DIV
     variance = (mean_sq_scaled - mean_scaled * mean_scaled) * SCALE_DIV ** 2
     print(f"n = {n}\nmedia = {mean:.2f}\nvariancia = {variance:.2f}")

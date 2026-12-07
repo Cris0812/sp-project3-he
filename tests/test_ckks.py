@@ -54,8 +54,8 @@ def check(result, expected):
     )
     assert set(result) == {"n", "mean", "variance"}
     assert result["n"] == len(expected)
-    assert math.isclose(result["mean"], true_mean, rel_tol=1e-3)
-    assert math.isclose(result["variance"], true_variance, rel_tol=1e-3)
+    assert math.isclose(result["mean"], true_mean, rel_tol=1e-6)
+    assert math.isclose(result["variance"], true_variance, rel_tol=1e-6)
 
 check(holder.decrypt(result_path), values)
 check(holder.decrypt(second_result), second_values)
@@ -85,3 +85,49 @@ def test_two_complete_flows_and_metadata(tmp_path):
         text=True,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_default_parameterization_for_100_values(tmp_path, monkeypatch):
+    from ckks import holder
+
+    context_calls = []
+    encrypted_chunks = []
+
+    class FakeContext:
+        def generate_galois_keys(self):
+            pass
+
+    class FakeVector:
+        def serialize(self):
+            return b"encrypted"
+
+    def fake_context(scheme, **kwargs):
+        context_calls.append((scheme, kwargs))
+        return FakeContext()
+
+    def fake_vector(context, values):
+        encrypted_chunks.append(values)
+        return FakeVector()
+
+    monkeypatch.setattr(holder.ts, "context", fake_context)
+    monkeypatch.setattr(holder.ts, "ckks_vector", fake_vector)
+    monkeypatch.setattr(holder, "write_blobs", lambda *args: None)
+    monkeypatch.setattr(holder, "_save_n", lambda *args: None)
+
+    context = holder.make_context()
+    values = list(range(100))
+    holder.encrypt(values, tmp_path / "data.bin", context)
+
+    assert context_calls == [
+        (
+            holder.ts.SCHEME_TYPE.CKKS,
+            {
+                "poly_modulus_degree": 16384,
+                "coeff_mod_bit_sizes": [60, 50, 50, 60],
+            },
+        )
+    ]
+    assert context.global_scale == 2 ** 50
+    assert len(encrypted_chunks) == 1
+    assert len(encrypted_chunks[0]) == 100
+    assert encrypted_chunks[0][-1] == 99 / holder.SCALE_DIV
