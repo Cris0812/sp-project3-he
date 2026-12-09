@@ -6,7 +6,11 @@ import tenseal as ts
 from common.io_utils import read_blobs, write_blobs
 
 N = 16384
-T = 1099511922689  # primo 40 bits, T ≡ 1 (mod 2N)
+# t (plain_modulus): o BFV é exato, mas calcula MÓDULO t. Se um resultado for >= t, "dá a volta" e fica errado.
+# A soma dos quadrados dos salários cresce com o nº de linhas: 5 000 ≈ 2,8e11 · 10 000 ≈ 5,6e11 · 50 000 ≈ 2,8e12.
+# t de 40 bits (≈ 1,1e12) NÃO chega para 50 000 linhas; t de 44 bits (≈ 1,76e13) chega.
+# t tem de ser primo e ≡ 1 (mod 2N) para o batching funcionar (N = 16384).
+T = 17592186175489  # primo de 44 bits
 CHUNK = N // 2
 
 BASE = Path(__file__).resolve().parent

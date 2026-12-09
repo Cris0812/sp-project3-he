@@ -7,7 +7,10 @@ from Pyfhel import PyCtxt, Pyfhel
 from common.io_utils import read_blobs, write_blobs
 
 N = 2 ** 14
-T_BITS = 40  # t ~ 40 bits: evita overflow na soma de quadrados
+# t_bits: tamanho (em bits) do módulo de texto claro t. O BGV é exato, mas calcula MÓDULO t:
+# se um resultado for >= t, "dá a volta" e fica errado. A soma dos quadrados dos salários chega a
+# ≈ 2,8e12 com 50 000 linhas. 40 bits (≈ 1,1e12) NÃO chega; 44 bits (≈ 1,76e13) chega.
+T_BITS = 44
 CHUNK = N // 2
 
 BASE = Path(__file__).resolve().parent
