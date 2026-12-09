@@ -72,10 +72,12 @@ Valores de referência em claro: soma = 34 953 599 · média = 6990,7198 · vari
 ├── bgv/                    # mesma estrutura de ckks/
 ├── benchmark/
 │   ├── benchmark.py        # benchmark de eficiência/precisão de um esquema
-│   ├── new_results/        # resultados atuais do benchmark
+│   ├── results/            # resultados atuais, organizados por esquema
 │   ├── ckks_precision_experiment.py # experiência adicional sobre precisão CKKS
-│   └── precision_experiment.csv    # resultados dessa experiência
+│   ├── precision_experiment.csv    # resultados dessa experiência
 │   └── work/               # (gerada) ficheiros temporários do benchmark
+├── plot_results.py         # gera gráficos a partir dos CSV de resultados
+├── plots/                  # gráficos comparativos gerados
 └── resultados.txt          # resultados das demos de cada esquema (notas nossas)
 ```
 
@@ -125,7 +127,7 @@ As pastas `holder/`, `shared/` e `benchmark/work/` são criadas automaticamente 
 - **Objetivo:** medir e comparar a eficiência de um esquema.
 - **Utilização:** `python benchmark.py ckks` (ou `bfv` / `bgv`); o segundo argumento, opcional, é o número de repetições (por defeito, 10); `--sizes 100 1000` escolhe tamanhos. Cada execução reescreve os CSV desse esquema, por isso corre todos os tamanhos de uma vez.
 - **O que faz:** para 100, 1000, 5000, 10 000 e 50 000 linhas (acima de 5000 as linhas do dataset são repetidas ciclicamente) repete o fluxo completo Holder → Analyzer → Holder e mede os tempos de geração de chaves, cifra, análise e decifra; os tamanhos da cifra, do resultado, do material público e da chave secreta; e o erro face à média e variância em claro calculadas com o pandas.
-- **Cria:** em `benchmark/new_results/`, `results_<esquema>_raw.csv` (todas as repetições) e `results_<esquema>_summary.csv` (média, desvio padrão e mediana por tamanho), mais `skipped_<esquema>.csv` se algum tamanho for saltado. Os ficheiros temporários vão para `benchmark/work/` e são apagados no fim.
+- **Cria:** em `benchmark/results/results_<esquema>/`, `results_<esquema>_raw.csv` (todas as repetições) e `results_<esquema>_summary.csv` (média, desvio padrão e mediana por tamanho), mais `skipped_<esquema>.csv` se algum tamanho for saltado. Os ficheiros temporários vão para `benchmark/work/` e são apagados no fim.
 - **Nota:** BFV/BGV são exatos; o benchmark verifica diretamente os valores devolvidos por `decrypt()`, sem inferir a precisão a partir da saída arredondada impressa.
 
 ---
@@ -186,7 +188,7 @@ python benchmark.py ckks     # ou bfv / bgv
 | BFV  | – | 0,03 s | 6,83 s | 4,09 s |
 | BGV  | 4,66 s | 0,03 s | 5,43 s | 1,89 s |
 
-Os resultados completos do benchmark (10 repetições, média / desvio padrão / mediana) estão em `benchmark/new_results/results_<esquema>_summary.csv`.
+Os resultados completos do benchmark (10 repetições, média / desvio padrão / mediana) estão em `benchmark/results/results_<esquema>/results_<esquema>_summary.csv`. Os gráficos podem ser regenerados com `python plot_results.py` e ficam em `plots/`.
 
 ## 9. Escolha de parâmetros e armadilhas (importante para o relatório)
 
