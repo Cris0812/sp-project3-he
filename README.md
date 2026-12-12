@@ -126,8 +126,8 @@ As pastas `holder/`, `shared/` e `benchmark/work/` são criadas automaticamente 
 ### `benchmark/benchmark.py`
 - **Objetivo:** medir e comparar a eficiência de um esquema.
 - **Utilização:** `python benchmark.py ckks` (ou `bfv` / `bgv`); o segundo argumento, opcional, é o número de repetições (por defeito, 10); `--sizes 100 1000` escolhe tamanhos. Cada execução reescreve os CSV desse esquema, por isso corre todos os tamanhos de uma vez.
-- **O que faz:** para 100, 1000, 5000, 10 000 e 50 000 linhas (acima de 5000 as linhas do dataset são repetidas ciclicamente) repete o fluxo completo Holder → Analyzer → Holder e mede os tempos de geração de chaves, cifra, análise e decifra; os tamanhos da cifra, do resultado, do material público e da chave secreta; e o erro face à média e variância em claro calculadas com o pandas.
-- **Cria:** em `benchmark/results/results_<esquema>/`, `results_<esquema>_raw.csv` (todas as repetições) e `results_<esquema>_summary.csv` (média, desvio padrão e mediana por tamanho), mais `skipped_<esquema>.csv` se algum tamanho for saltado. Os ficheiros temporários vão para `benchmark/work/` e são apagados no fim.
+- **O que faz:** para 100, 1000, 5000, 10 000 e 50 000 linhas (acima de 5000 as linhas do dataset são repetidas ciclicamente) repete o fluxo completo Holder → Analyzer → Holder e mede os tempos de geração de chaves, cifra, análise e decifra; os tamanhos da cifra, do resultado, do material público e da chave secreta; e o erro face à média e à variância em claro, calculadas a partir da soma e da soma dos quadrados em aritmética inteira.
+- **Cria:** em `benchmark/new_results/` por defeito, ou na pasta indicada por `--out`, `results_<esquema>_raw.csv` (todas as repetições) e `results_<esquema>_summary.csv` (média, desvio padrão e mediana por tamanho), mais `skipped_<esquema>.csv` se algum tamanho for saltado. Os ficheiros temporários vão para `benchmark/work/` e são apagados no fim. A campanha usada no relatório está em `benchmark/results/`.
 - **Nota:** BFV/BGV são exatos; o benchmark verifica diretamente os valores devolvidos por `decrypt()`, sem inferir a precisão a partir da saída arredondada impressa.
 
 ---
@@ -151,18 +151,10 @@ Notas:
 
 ## 8. Como correr
 
-Corre cada esquema a partir da **sua própria pasta**, com o `PYTHONPATH` a apontar para a raiz do repositório (para que o `common/` possa ser importado).
+Corre a demo a partir da raiz do repositório. Cada execução gera e grava chaves novas.
 
-**Windows PowerShell**
-```powershell
-cd ckks                      # ou bfv / bgv
-$env:PYTHONPATH=".."
-python run_demo.py
-```
-**Linux / WSL**
 ```bash
-cd ckks
-PYTHONPATH=.. python run_demo.py
+python ckks/run_demo.py      # ou bfv/run_demo.py / bgv/run_demo.py
 ```
 
 Resultado esperado (`monthly_income`, 5000 linhas):
@@ -170,17 +162,18 @@ Resultado esperado (`monthly_income`, 5000 linhas):
 | Esquema | Média | Variância | Nota |
 |---|---|---|---|
 | em claro (pandas) | 6990,7198 | 7298800,10 | referência |
-| CKKS | ≈ 6990,72 | ≈ 7298800,2 | aproximado (erro relativo da variância ≈ 10⁻⁸ com escala 2⁵⁰) |
+| CKKS | ≈ 6990,72 | ≈ 7298800,16 | aproximado (erro relativo da variância ≈ 10⁻⁸ com escala 2⁵⁰) |
 | BFV | 6990,72 | 7298800,10 | exato (soma = 34953599) |
 | BGV | 6990,72 | 7298800,10 | exato (soma = 34953599) |
 
 Benchmark:
 ```powershell
-cd benchmark
-python benchmark.py ckks     # ou bfv / bgv
+python benchmark/benchmark.py ckks     # ou bfv / bgv
 ```
 
-### Resultados da demo (máquina de desenvolvimento, uma execução)
+### Resultados históricos da demo (máquina de desenvolvimento, uma execução)
+
+Estes tempos vêm de `resultados.txt`. A execução CKKS desse ficheiro antecede a configuração final com escala 2⁵⁰.
 
 | Esquema | geração de chaves | cifra | análise | decifra |
 |--------|--------|---------|---------|---------|
@@ -188,12 +181,12 @@ python benchmark.py ckks     # ou bfv / bgv
 | BFV  | – | 0,03 s | 6,83 s | 4,09 s |
 | BGV  | 4,66 s | 0,03 s | 5,43 s | 1,89 s |
 
-Os resultados completos do benchmark (10 repetições, média / desvio padrão / mediana) estão em `benchmark/results/results_<esquema>/results_<esquema>_summary.csv`. Os gráficos podem ser regenerados com `python plot_results.py` e ficam em `plots/`.
+Os resultados completos do benchmark (10 repetições, média / desvio padrão / mediana) estão em `benchmark/results/results_<esquema>/results_<esquema>_summary.csv`. Na raiz do repositório, `python plot_report_figures.py` regenera os gráficos do relatório em `plots/`. O script `plot_results.py` gera os gráficos em português na mesma pasta.
 
 ## 9. Escolha de parâmetros e armadilhas (importante para o relatório)
 
-- **O BFV e o BGV são exatos mas trabalham módulo `t`.** Se um resultado for maior do que `t`, dá a volta sem avisar. A soma dos quadrados dos salários cresce com o número de linhas (≈ 2,8×10¹¹ com 5 000, ≈ 5,6×10¹¹ com 10 000 e ≈ 2,8×10¹² com 50 000). Um `t` de 40 bits (≈ 1,1×10¹²) só chega até 10 000 linhas; por isso usamos um primo de **44 bits** (≈ 1,76×10¹³), que suporta os 5 tamanhos do benchmark. O `benchmark.py` salta (e regista em `skipped_<esquema>.csv`) qualquer tamanho cuja soma dos quadrados não caiba em `t`.
-- **Batching:** uma cifra guarda até N/2 = 8192 valores; os dados são divididos em blocos. Somar os slots exige chaves de rotação (Galois); no Pyfhel, o `cumul_add` precisa que `n_elements` seja uma potência de 2.
+- **BFV e BGV calculam módulo `t`.** A partir de `t`, o resultado é reduzido módulo `t`. A soma dos quadrados é ≈ 2,8×10¹¹ para 5 000 salários e ≈ 2,8×10¹² para 50 000. O BFV usa o primo 17 592 186 175 489 (45 bits, próximo de 2⁴⁴). O BGV pede ao Pyfhel um primo de 44 bits, também próximo de 2⁴⁴. Ambos suportam os cinco tamanhos medidos. O benchmark verifica a soma dos quadrados face ao módulo do esquema e regista os tamanhos rejeitados em `skipped_<esquema>.csv`.
+- **Batching:** os três fluxos usam blocos de até 8192 valores por cifra. Esta é a capacidade de CKKS com N = 16 384. BFV e BGV têm 16 384 slots no SEAL, organizados em duas linhas de 8192. A soma dos slots usa chaves de rotação (Galois). No BGV, o `cumul_add` soma um bloco de 8192 posições com preenchimento a zero.
 - **BGV (Pyfhel):** usar `encryptBGV` / `decryptBGV`; o `encryptInt` pertence ao BFV.
 - **O CKKS é aproximado** e cada multiplicação consome um "nível": o módulo de coeficientes `[60, 50, 50, 60]` com escala 2⁵⁰ dá níveis suficientes para x·x seguido de × 1/n. Os salários são divididos por 1000 antes de cifrar e o Analyzer divide por n antes de devolver, para os valores caberem no módulo final de 60 bits. Escala 2⁵⁰ reduz o erro relativo da variância de ≈ 1,6×10⁻⁵ (escala 2⁴⁰) para ≈ 8,5×10⁻⁹; escala 2⁶⁰ é rejeitada pelo SEAL (`scale out of bounds`). A comparação está em `benchmark/ckks_precision_experiment.py` e `benchmark/precision_experiment.csv`.
 - **A variância é concluída pelo Holder** (E[x²] − média²) depois de decifrar, por isso o Analyzer nunca precisa de mais profundidade multiplicativa.
